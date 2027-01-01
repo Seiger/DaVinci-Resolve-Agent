@@ -637,6 +637,14 @@ class LuaSnapshotClient:
                             acknowledged = True
                         elif not write:
                             acknowledged = True
+                        if action == "create_timeline" and code == "VERIFY_FAILED":
+                            raise BridgeProtocolError(
+                                "Lua edit failed: VERIFY_FAILED. Keep the original "
+                                "project, name and key. Use "
+                                "resolve_lua_create_timeline "
+                                "with mode=inspect, then mode=reconcile, confirm=true. "
+                                "The timeline may already exist. Do not retry creation."
+                            )
                         raise BridgeProtocolError(
                             f"Lua edit failed: {code}. No automatic retry; "
                             "inspect the receipt and backup."

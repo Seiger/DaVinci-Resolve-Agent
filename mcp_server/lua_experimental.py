@@ -151,12 +151,25 @@ def create_server(
         idempotency_key: str,
         confirm: bool = False,
         timeout_seconds: float = 60,
+        mode: Literal["create", "inspect", "reconcile"] = "create",
     ) -> dict[str, Any]:
         """Create an empty named timeline after backup; reject existing exact names.
 
         Uses project settings. After creation is acknowledged, configure custom
         FPS separately with resolve_lua_set_empty_timeline_fps before adding media.
+        After VERIFY_FAILED use mode="inspect" with the original key, project
+        and name, then mode="reconcile" with confirm=true to retire the failure.
+        Neither recovery mode submits a write to Resolve. Check whether the
+        timeline exists before further edits. Never retry with a new key.
         """
+        if mode != "create":
+            from providers.resolve.timeline_receipt import recover_timeline
+
+            return await asyncio.to_thread(
+                recover_timeline, client, name=name,
+                expected_project_id=expected_project_id,
+                idempotency_key=idempotency_key, mode=mode, confirm=confirm,
+            )
         return await asyncio.to_thread(
             client.request,
             "create_timeline",

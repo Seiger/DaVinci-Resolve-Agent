@@ -137,10 +137,32 @@ reusing a key with different arguments is rejected. This is not global
 deduplication across newly prepared session directories.
 
 A timeout, failed post-check/save, or missing response can mean a partial edit.
-Its receipt stays `pending`, blocking all further writes in that session. Read
-tools and stop remain usable. Do not create a new key/session to bypass this:
-inspect the project and retained backup first. Known preflight failures are
-recorded as `rejected`. There is no automatic rollback or uncertain-write replay.
+Its receipt stays `pending`, blocking further writes in that session. An
+occupied marker inbox can also block native reads. Keep the original session,
+key and backups. The agent never rolls back or repeats an uncertain write.
+
+### Recover a timeline creation after VERIFY_FAILED
+
+For `resolve_lua_create_timeline`, reuse the exact original `name`,
+`expected_project_id` and `idempotency_key`. Set the mode explicitly.
+Omitting it selects the normal creation operation.
+
+1. Use `"mode": "inspect"` to check the receipt, backup and error export
+   without starting Resolve. On the marker bridge the original packet must
+   match too. Check the returned command ID, project, timeline name and paths.
+2. If they match, send the same arguments with `"mode": "reconcile"` and
+   `"confirm": true`. This archives the marker packet and records a terminal
+   `rejected` receipt with the original error. Repeating reconciliation returns
+   the historical result. The key remains reserved.
+3. Check the project's timelines before making further edits. A terminal
+   `VERIFY_FAILED` proves that verification failed. The timeline might already
+   exist, so the result keeps `creation_verified=false`.
+
+These modes never create, select or save a timeline. A timeout without a
+complete `VERIFY_FAILED` export, conflicting responses, a foreign project
+or a missing backup leave the write blocked. Do not clear the inbox or edit
+receipts by hand. This procedure applies only to empty timeline creation
+through the Lua tool.
 
 Newly prepared loops have **no session expiry**. They run cooperatively until
 an acknowledged stop, a Lua/API error, or Resolve exits. The two-hour cutoff in

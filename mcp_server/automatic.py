@@ -586,6 +586,11 @@ class AutomaticServer(MCPServer[Any]):
             "resolve_get_render_queue",
             "resolve_verify_native_render_output",
         }
+        if name == "resolve_lua_create_timeline" and arguments.get("mode") in (
+            "inspect", "reconcile"
+        ):
+            # Local reconciliation must work while readiness is itself blocked.
+            return await _complete_work(self.marker.call_tool(name, arguments, context))
         write_key = arguments.get("idempotency_key")
         known_write = False
         if (name in {"resolve_import_media", "resolve_import_xml_timeline",
