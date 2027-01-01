@@ -194,6 +194,11 @@ class WriteReceipt:
             raise ValueError(
                 "Idempotency key was already used for different arguments."
             )
+        if self.value.get("status") == "rejected" and self.value.get("recovery"):
+            raise RuntimeError(
+                "Historical VERIFY_FAILED was reconciled. The timeline may already "
+                "exist. No write was resubmitted."
+            )
         if self.value.get("status") != "completed":
             raise RuntimeError(
                 "Previous write has no confirmed success; inspect its backup/response "

@@ -34,6 +34,8 @@ from providers.resolve.managed_status import managed_status
 from providers.resolve.marker_supervisor import (
     OperationBusy,
     Profile,
+    _json,
+    _snapshot,
     catalogue_lock,
     operation_lock,
     read_active,
@@ -363,6 +365,37 @@ class ManagedMarkerServer(MCPServer[Any]):
             ),
         )]
 
+    def _timeline_recovery_root(self, key: str) -> Path:
+        """Look up the immutable original session without claiming a new key."""
+        bounded_text(key, "Idempotency key")
+        digest = hashlib.sha256(key.encode()).hexdigest()
+        state = self.profile.state_directory
+        folder = state / "write-owners"
+        if folder.is_symlink() or folder.resolve() != folder:
+            raise ValueError("Linked timeline ownership directory.")
+        owner = _read_owner(folder / (digest + ".json"))
+        generation = owner["generation"]
+        if owner["schema"] != 1 or len(generation) != 32 or any(
+            c not in "0123456789abcdef" for c in generation
+        ):
+            raise ValueError("Expected an original marker owner.")
+        journal = state / "generations" / (generation + ".json")
+        if journal.resolve() != journal:
+            raise ValueError("Linked timeline generation.")
+        original = _snapshot(self.profile, _json(journal))
+        if any(owner[k] != original[k] for k in ("generation", "runtime", "session")):
+            raise ValueError("Timeline owner and generation differ.")
+        # Inspection must never reserve, migrate or replace the caller's key.
+        for directory in (
+            state / "project-open-receipts", state / "project-create-receipts",
+            state / "sdk-write-owners",
+            self.profile.runtime_base / "state/sdk-operations",
+        ):
+            conflict = directory / (digest + ".json")
+            if conflict.exists() or conflict.is_symlink():
+                raise ValueError("Timeline key belongs to another operation.")
+        return Path(original["runtime"])
+
     async def call_tool(
         self,
         name: str,
@@ -433,6 +466,19 @@ class ManagedMarkerServer(MCPServer[Any]):
             async with _wait_operation(
                 self.profile, self.profile.native_timeout_seconds
             ):
+                if name == "resolve_lua_create_timeline" and arguments.get("mode") in (
+                    "inspect", "reconcile"
+                ):
+                    try:
+                        original = self._timeline_recovery_root(
+                            arguments["idempotency_key"]
+                        )
+                    except (ValueError, OSError, RuntimeError) as error:
+                        return _error("TIMELINE_RECOVERY_REQUIRED", str(error))
+                    # Do not start a watcher or refresh the native lease.
+                    return await _complete_work(
+                        self._backend(original).call_tool(name, arguments, context)
+                    )
                 active = read_active(self.profile)
                 if not active:
                     if name == "video_agent_capabilities":

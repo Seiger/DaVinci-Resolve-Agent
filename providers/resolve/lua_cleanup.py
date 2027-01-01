@@ -21,11 +21,17 @@ def cleanup_responses(root: Path, *, confirm: bool = False) -> dict[str, Any]:
     try:
         if (root / "request.lua").read_text(encoding="ascii").strip() != "return nil":
             raise ValueError("Session mailbox is not idle.")
+        retained = set()
         for path in (root / "receipts").glob("*.json"):
-            if json.loads(path.read_text(encoding="utf-8")).get("status") == "pending":
+            receipt = json.loads(path.read_text(encoding="utf-8"))
+            if receipt.get("recovery"):
+                retained.add(receipt["command_id"])
+            if receipt.get("status") == "pending":
                 raise ValueError("An uncertain write needs its diagnostic responses.")
         candidates = []
         for path in root.glob("*.drp"):
+            if path.name.split(".", 1)[0] in retained:
+                continue
             if re.fullmatch(
                 r"[0-9a-f]{32}(?:\.accepted|\.ok(?:_[A-Za-z0-9_-]+)?|\.error_[A-Z_]+)?\.drp",
                 path.name,

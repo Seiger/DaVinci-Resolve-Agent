@@ -29,6 +29,29 @@ return function(api, root, media_roots, shared)
         end
         return found
     end
+    -- Resolve may return a timeline before its indexed list catches up.
+    -- Retry only getters. A failed readback is never a preflight rejection.
+    local function verify_created(pm, project, request, timeline, count)
+        local function matches()
+            local current = pm:GetCurrentProject()
+            if current:GetUniqueId() ~= request.project_id
+                or current:IsRenderingInProgress()
+                or project:GetTimelineCount() ~= count + 1 then return false end
+            local id = timeline:GetUniqueId()
+            if not text(id) or timeline:GetName() ~= request.arguments.name then return false end
+            local indexed = timelines(project, request.arguments.name)
+            return indexed ~= nil and indexed:GetUniqueId() == id
+                and pm:GetCurrentProject():GetUniqueId() == request.project_id
+        end
+        for attempt = 1, 5 do
+            local ok, verified = pcall(matches)
+            if ok and verified then return end
+            if attempt == 5 or request.expires <= os.time()
+                or not bmd or not bmd.wait then break end
+            bmd.wait(0.1)
+        end
+        error("VERIFY_FAILED", 0)
+    end
     local function assets(pool)
         local result, visited = {}, 0
         local function walk(folder, depth)
@@ -237,10 +260,12 @@ return function(api, root, media_roots, shared)
             else
                 timeline=pool:CreateEmptyTimeline(a.name)
             end
-            check(timeline ~= nil and timeline:GetName() == a.name, "VERIFY_FAILED")
-            check(project:GetTimelineCount() == count+1, "VERIFY_FAILED")
-            check(timelines(project, a.name):GetUniqueId() == timeline:GetUniqueId(), "VERIFY_FAILED")
-            if duplicate_source then
+            if not duplicate_source then
+                verify_created(pm, project, request, timeline, count)
+            else
+                check(timeline ~= nil and timeline:GetName() == a.name, "VERIFY_FAILED")
+                check(project:GetTimelineCount() == count+1, "VERIFY_FAILED")
+                check(timelines(project, a.name):GetUniqueId() == timeline:GetUniqueId(), "VERIFY_FAILED")
                 check(timeline:GetUniqueId()~=duplicate_source:GetUniqueId(),"VERIFY_FAILED")
                 local copied,copied_ids=layout(timeline,project)
                 local original,original_ids=layout(duplicate_source,project)
