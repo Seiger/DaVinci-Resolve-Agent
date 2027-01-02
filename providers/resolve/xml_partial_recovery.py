@@ -1,7 +1,7 @@
 """Read and reconcile an acknowledged partial XML import, never resume it.
 
 The original command, journal, ledger and owner remain byte-for-byte intact.
-A separate terminal-failure record binds all evidence and a fresh native read.
+A separate terminal-failure record binds all evidence and a verified observation.
 An unacknowledged packet, changed generation or unrelated owner stays fenced.
 """
 
@@ -125,6 +125,10 @@ def terminal_failure(profile: Profile, owner_path: Path) -> dict[str, Any] | Non
 
 
 def proof(profile: Profile, key: str) -> dict[str, Any]:
+    return _proof(profile, key, exited=False)
+
+
+def _proof(profile: Profile, key: str, *, exited: bool) -> dict[str, Any]:
     """Caller holds operation.lock. Validate host termination and native ACKs."""
     digest = _digest(key)
     state = profile.runtime_base / "state"
@@ -169,20 +173,26 @@ def proof(profile: Profile, key: str) -> dict[str, Any]:
     active = read_active(profile)
     _check(
         active is not None
-        and active.get("phase") == "connected"
+        and active.get("phase") == ("waiting_project" if exited else "connected")
         and all(
             active.get(k) == owner.get(k) for k in ("runtime", "session", "generation")
         )
-        and process_alive(active["process"]),
+        and (exited or process_alive(active["process"])),
         "Original native generation is unavailable.",
     )
+    assert active is not None
+    if exited:
+        from providers.resolve.render_process_recovery import _process_exit_proof
+
+        _process_exit_proof(active["process"])
     root = _safe(Path(owner["runtime"]))
     _check(root.parent == profile.runtime_base.resolve(), "Invalid original runtime.")
     # A timed-out recovery getter must not deadlock the next recovery. The
     # existing channel proof retires only an exact expired read scope; a packet
     # from the original write (even a getter inside that write) stays occupied.
     try:
-        PresetSDKChannel.recover_expired_read(root, owner["session"])
+        if not exited:
+            PresetSDKChannel.recover_expired_read(root, owner["session"])
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
         raise bridge.BridgeOperationError(
             "XML_IMPORT_REQUIRES_RECOVERY",
@@ -277,6 +287,7 @@ def proof(profile: Profile, key: str) -> dict[str, Any]:
     evidence[str(backup)] = _hash(backup)
     return dict(
         active=active,
+        exited=exited,
         journal=journal,
         owner=owner,
         owner_path=owner_path,

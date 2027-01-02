@@ -203,3 +203,39 @@ not new native Resolve proof. The retained production trace establishes the
 off-by-one cause; the existing v002 DRP establishes a prior UI/manual result only.
 Parallel work in another application has not been re-tested against live Resolve
 for these changes. That check remains part of the isolated native acceptance run.
+
+## Offline audit of the legacy one-frame mismatch
+
+The optional maintenance command below covers a saved local project after its
+original Resolve process exited. It applies only to the first acknowledged V1
+batch from the previous XML importer, with every duration one frame short.
+The profile must still be in `waiting_project` for the original generation.
+The audit accepts one media import, one new timeline, one V1 append of up to
+20 clips and the legacy single-audio-track setup. It limits the operation to
+64 SDK traces and 64 MiB of trace data. Other layouts stay blocked.
+
+Use the agent's Python environment, the managed profile JSON path and the
+original import key. Start with a read-only audit.
+
+```text
+python -m providers.resolve.xml_exit_audit PROFILE_PATH ORIGINAL_IMPORT_KEY
+```
+
+The audit checks the recorded process identity, session, request fingerprints,
+native replies, backup and operation journal. It compares the SDK getters
+returned by the original AppendToTimeline call with a fresh, stable private
+copy of the registered Local Database project. The project, timeline, every
+item ID, source file, in-point, position and duration must agree. V1 must contain
+exactly the acknowledged batch and A1 must be empty. A change to those
+fields, an unresolved packet or inconclusive exit evidence blocks recovery.
+The audit does not verify effects, grades or edits to other timelines.
+
+After reviewing the identities and the failed batch, repeat the command with
+`--acknowledge-failure` to record terminal partial failure. The command runs the
+checks again under the operation lock and archives the acknowledged inbox.
+Repeating the command returns the retained result once the failure is recorded.
+The agent preserves the original key, receipt, source database, project backup,
+journal and ledger. It issues no native writes and never resumes the import.
+The archived evidence describes the original native readback and a saved disk
+snapshot. It does not attest to an active session. The ordinary live MCP
+recovery path still requires the original connected process.
